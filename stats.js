@@ -45,8 +45,8 @@ window.LCStats = (function () {
 	let errorCount = 0;
 	let who = { n: 0, first: 0, last: 0 };
 	let crashed = null; // the last session, when it ended without a goodbye
-	let configs = false; // ByteBrew's remote configs are there (A/B tests)
-	let ab = ''; // the test group the dashboard set in the remote config "ab"
+	let configs = null; // ByteBrew's remote configs (A/B tests): key -> text, once there
+	let groups = {}; // the test groups among them ("ab", "ab_...")
 
 	const safe = (fn, fb) => { try { return fn(); } catch (e) { return fb; } };
 	const get = (k) => safe(() => JSON.parse(localStorage.getItem(k) || 'null'), null);
@@ -76,7 +76,7 @@ window.LCStats = (function () {
 	function send(name, params) {
 		if (state === 'off') return;
 		const p = { dev, new: who.n <= 1 ? '1' : '0', sec: clean((Date.now() - t0) / 1000), at: bucket((Date.now() - t0) / 1000), ver: clean(version) };
-		if (ab) p.ab = ab; // (every event split by the A/B test group)
+		Object.assign(p, groups); // (every event split by the A/B test groups)
 		for (const k in params || {}) p[clean(k)] = clean(params[k]);
 		if (state === 'on') safe(() => bb.newCustomEvent(clean(name), p));
 		else if (state === 'echo') echo(clean(name), p);
@@ -95,6 +95,7 @@ window.LCStats = (function () {
 		if (local && !live() && allowed()) {
 			state = 'echo';
 			queue.splice(0).forEach(([n, p]) => echo(n, p));
+			if (!configs) testConfigs();
 			return;
 		}
 		if (!keys() || !allowed() || !sdk || !live()) {
@@ -141,12 +142,35 @@ window.LCStats = (function () {
 
 	// Remote configs (ByteBrew: Remote Configs and A/B tests): asked once,
 	// a moment after the start (ByteBrew: no repeated calls). The game reads
-	// them through config() once configReady() says so.
+	// them through configs() once configReady() says so.
 	function loadConfigs() {
-		setTimeout(() => safe(() => bb.loadRemoteConfigs(() => {
-			configs = true;
-			ab = clean(safe(() => bb.retreiveRemoteConfigValue('ab', ''), '') || '', 30);
+		setTimeout(() => safe(() => bb.loadRemoteConfigs((cfg) => {
+			// (ByteBrew hands over a Map: Object.assign would copy nothing of it)
+			const all = {};
+			if (cfg instanceof Map) cfg.forEach((v, k) => { all[k] = v; });
+			else if (cfg && typeof cfg === 'object') Object.assign(all, cfg);
+			setConfigs(all);
 		})), 1500);
+	}
+
+	function setConfigs(all) {
+		configs = {};
+		for (const k in all) if (all[k] !== null && all[k] !== undefined && all[k] !== '') configs[k] = String(all[k]);
+		setGroups(configs);
+	}
+
+	function setGroups(all) {
+		groups = {};
+		for (const k in all) if (/^ab(_[a-z0-9_]+)?$/i.test(k)) groups[clean(k.toLowerCase(), 30)] = clean(all[k], 30);
+	}
+
+	// Our test addresses have no dashboard: /dbg/?rc=chain-on:0,ab_chain:off
+	// plays a test group (",": the next key).
+	function testConfigs() {
+		const q = safe(() => new URLSearchParams(location.search).get('rc'), null);
+		const all = {};
+		(q || '').split(',').forEach((x) => { const i = x.indexOf(':'); if (i > 0) all[x.slice(0, i)] = x.slice(i + 1); });
+		setTimeout(() => setConfigs(all), 500);
 	}
 
 	// --- the session ------------------------------------------------------------
@@ -158,6 +182,7 @@ window.LCStats = (function () {
 			launches: num('launches'), buys: num('buys'), nope: num('nope'), offers: num('offers'), taken: num('taken'), act: bucket(active), act_sec: active,
 			boss: ctx.boss ? 1 : 0, boss_tries: num('boss_tries'), boss_gate: num('boss_gate'), no_record: num('no_record'), no_buy: num('no_buy'), crashes: num('crashes'), last_end: ctx.last_end || 'none', last_pct: num('last_pct'),
 			money_e: num('money_e'), earned_e: num('earned_e'), spent_e: num('spent_e'), tree_pct: num('tree_pct'), minutes: num('minutes'),
+			t_park: num('t_park'), t_run: num('t_run'), t_done: num('t_done'), t_tree: num('t_tree'), t_window: num('t_window'), t_ad: num('t_ad'), t_idle: num('t_idle'),
 			ads_seen: num('ads_seen'), missed: num('missed'), picked: num('picked'), auto: num('auto'), input: ctx.input || 'none',
 		};
 	}
@@ -349,13 +374,11 @@ window.LCStats = (function () {
 		engineError(line) { if (/ERROR/.test(line)) error('godot', line.replace(/^.*?ERROR:\s*/, '')); },
 		event(name, json) { send(name, safe(() => JSON.parse(json), {}) || {}); },
 		ctx(json) { ctx = safe(() => JSON.parse(json), ctx) || ctx; },
-		// remote configs: there yet, and one value (as text; `def` without one)
-		configReady() { return configs; },
-		config(key, def) {
-			if (!configs) return def;
-			const v = safe(() => bb.retreiveRemoteConfigValue(key, def), def);
-			return v === undefined || v === null || v === '' ? def : String(v);
-		},
+		// remote configs: there yet, and all of them as JSON
+		configReady() { return configs !== null; },
+		configs() { return JSON.stringify(configs || {}); },
+		// the groups of the last visit, until this one's are there
+		groups(json) { if (configs === null) setGroups(safe(() => JSON.parse(json), {}) || {}); },
 		// Stats exist at all (the settings show the switch and the notice)
 		offered: keys,
 		allowed,
