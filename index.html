@@ -194,15 +194,17 @@ window.CGBridge = (function () {
 <noscript>Your browser does not support JavaScript.</noscript>
 <!-- The loading screen: the bar is the road. The jeep drives along above the
      gold that fills the bar, takes the coins, rolls back and revs while the
-     engine starts; when the game is ready it shoots over the ramp, and the
-     whole scene is swept away with its dust. LCLoader: progress(0..1), ready(), fail(text).
+     engine starts; when the game is ready it shoots over the ramp and the view
+     goes along: a wall of dust passes, behind it lies the game, and the car
+     that comes out of the dust is the real one (scripts/game/arrival.gd draws
+     it on the very same path: pose()) and lands where it is parked.
+     LCLoader: progress(0..1), land(x, y, unit), ready(), pose(), fail(text).
      While the engine starts the page's script stands still (one thread): all
      that has to go on then is a CSS or Web Animation of transform / opacity,
      which the compositor plays alone. Pictures: tools/make_loader.sh; put in
      (the names between at signs) by tools/loader_inline.py. -->
 <style>
 #loader { position: absolute; inset: 0; overflow: hidden; z-index: 2; --s: 1; --g: 68%; font-family: "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif; }
-#loader.go { pointer-events: none; }
 #loader img { position: absolute; display: block; -webkit-user-drag: none; }
 #l-world { position: absolute; inset: 0; will-change: transform; }
 #l-scene { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(#2f9df0, #7fd3fb 62%, #a5e2ff 70%); }
@@ -213,7 +215,7 @@ window.CGBridge = (function () {
 #l-hills { left: 0; width: 100%; bottom: calc(100% - var(--g)); height: min(42%, 52vw); }
 @media (orientation: portrait) { #l-sun { top: 27%; } }
 #l-ground { position: absolute; left: 0; right: 0; top: var(--g); bottom: 0; background: linear-gradient(#c98a4e, #8a5530 80%); }
-#l-grass { left: 0; top: -3px; width: 100%; height: 34px; }
+#l-turf { left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
 #l-earth { left: 0; top: 0; width: 100%; height: 100%; }
 #l-dust { left: calc(100% - 70px); top: -4%; width: 260px; height: 108%; visibility: hidden; }
 #loader.go #l-dust { visibility: visible; }
@@ -224,7 +226,6 @@ window.CGBridge = (function () {
 #l-pill { position: absolute; left: -290px; top: 52px; width: 440px; height: 26px; border-radius: 17px; border: 4px solid #1d1a22; background: #14294f; overflow: hidden; box-sizing: content-box; -webkit-mask-image: -webkit-radial-gradient(white, black); }
 #l-fill { position: absolute; left: -440px; top: 0; width: 440px; height: 26px; border-radius: 13px; background: linear-gradient(#ffdf6b, #ffc928 45%, #f0a81c); will-change: transform; }
 #l-fill::after { content: ""; position: absolute; left: 10px; right: 10px; top: 4px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .5); }
-#l-ramp { left: 168px; top: -66px; width: 156px; height: 72px; }
 .l-coin { position: absolute; width: 0; height: 0; top: -34px; }
 .l-coin div { animation: l-turn 1.5s linear infinite; }
 .l-coin img { left: -17px; top: -17px; width: 34px; }
@@ -260,25 +261,25 @@ window.CGBridge = (function () {
 			<img data-pic="tree_autumn" style="left:-520px;top:-136px;width:144px" alt="">
 			<img data-pic="pine" style="left:400px;top:-150px;width:160px" alt="">
 		</div>
-		<div id="l-ground"><svg id="l-earth"></svg><svg id="l-grass"></svg></div>
+		<div id="l-ground"><svg id="l-earth"></svg></div>
 		<div class="l-stage">
+			<svg id="l-turf"></svg>
 			<div id="l-pill"><div id="l-fill"></div></div>
-			<svg id="l-ramp" viewBox="0 0 156 72"></svg>
 			<div id="l-coins"></div>
 		</div>
 		<div id="l-logo"><img data-pic="logo" alt="Launch Car Idle"></div>
+		<div class="l-stage"><div id="l-car">
+			<div id="l-shadow"></div>
+			<div id="l-puffs"></div>
+			<div id="l-tilt">
+				<div id="l-body"><img data-pic="car" alt=""></div>
+				<div class="l-w" id="l-w0" style="left:-40.5px"><img data-pic="wheel" alt=""></div>
+				<div class="l-w" id="l-w1" style="left:40.5px"><img data-pic="wheel" alt=""></div>
+			</div>
+		</div></div>
 		</div>
 		<svg id="l-dust" viewBox="0 0 260 1000" preserveAspectRatio="xMinYMid slice"></svg>
 	</div>
-	<div class="l-stage"><div id="l-car">
-		<div id="l-shadow"></div>
-		<div id="l-puffs"></div>
-		<div id="l-tilt">
-			<div id="l-body"><img data-pic="car" alt=""></div>
-			<div class="l-w" id="l-w0" style="left:-40.5px"><img data-pic="wheel" alt=""></div>
-			<div class="l-w" id="l-w1" style="left:40.5px"><img data-pic="wheel" alt=""></div>
-		</div>
-	</div></div>
 	<div id="notice"></div>
 </div>
 <script>
@@ -287,7 +288,8 @@ window.LCLoader = (function () {
 	const root = $('loader'), car = $('l-car'), tilt = $('l-tilt'), fill = $('l-fill'), w = [$('l-w0'), $('l-w1')];
 	const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 	const X0 = -225, X1 = 112, BACK = 58; // the car at 0 %, at 100 %, rolled back
-	const LIP = 318, FOOT = 172, RISE = 62; // the ramp
+	const LIP = 318, FOOT = 158, RISE = 62; // the ramp
+	const ry = (x) => -RISE * Math.pow(Math.max(0, Math.min(1, (x - FOOT) / (LIP - FOOT))), 2);
 	const WHEEL = 18.4; // px, its radius: it rolls without sliding
 	const carX = (p) => X0 + (X1 - X0) * p;
 	const fillX = (p) => 26 + 414 * p;
@@ -300,8 +302,53 @@ window.LCLoader = (function () {
 	// --- the scene that is only drawn once -------------------------------------
 	const layout = () => {
 		const W = root.clientWidth || innerWidth, H = root.clientHeight || innerHeight;
-		root.style.setProperty('--s', Math.min(1.45, W / 660, H / 440).toFixed(3));
+		const s = Math.min(1.45, W / 660, H / 440);
+		root.style.setProperty('--s', s.toFixed(3));
+		$('l-turf').innerHTML = turf(W / 2 / s + 40);
 	};
+	// The ground and the ramp in one piece: the grass runs up the ramp, hangs
+	// over its lip and goes on behind it; `half`: how far to each side.
+	function turf(half) {
+		const f = (n) => n.toFixed(1);
+		// a line [x, y] with its normals and lengths, to lay bands under it
+		const line = (pts) => {
+			let l = 0;
+			return pts.map(([x, y], i) => {
+				const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+				if (i) l += Math.hypot(x - a[0], y - a[1]);
+				return { x, y, nx: -(b[1] - a[1]) / d, ny: (b[0] - a[0]) / d, l };
+			});
+		};
+		const path = (q, d) => q.map((o, i) => (i ? 'L' : 'M') + f(o.x + o.nx * d(o)) + ' ' + f(o.y + o.ny * d(o))).join('');
+		const band = (q, d, col) => `<path d="${path(q, () => 0)}${path(q.slice().reverse(), d).replace('M', 'L')}Z" fill="${col}"/>`;
+		const grass = (q, thin, edge = q) => {
+			// (tufts: rounded scallops of changing length; thinner toward an end)
+			const deep = (o, k) => (k + (6.5 + 1.8 * Math.sin(o.l * 0.21)) * Math.sqrt(Math.abs(Math.sin(o.l / 12 * Math.PI)))) * thin(o);
+			return band(q, (o) => deep(o, 13), '#2f8f35') + band(q, (o) => deep(o, 9.5), '#4fbf45') + band(q, (o) => 6.5 * Math.min(1, thin(o) * 1.4), '#86e05a')
+				+ `<path d="${path(edge, () => 0)}" fill="none" stroke="#1d3a1c" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+		};
+		const a = [], b = [];
+		for (let x = -half; x < LIP - 5; x += 2) a.push([x, ry(x)]);
+		// (round the lip and a little down its face)
+		const top = ry(LIP - 5);
+		for (let i = 0; i <= 6; i++) { const w = -0.65 + (Math.PI / 2 + 0.65) * i / 6; a.push([LIP - 5 + 5 * Math.sin(w) + 5 * Math.sin(0.65) * (1 - i / 6), top + 5 - 5 * Math.cos(w) - 5 * (1 - Math.cos(0.65)) * (1 - i / 6)]); }
+		for (let y = top + 7; y < top + 13; y += 2) a.push([LIP, y]);
+		for (let x = LIP; x < half; x += 2) b.push([x, 0]);
+		const up = line(a), on = line(b);
+		// (the grass ends at the face: toward it its depth is measured straight down)
+		const lawn = line(a.filter((q) => q[0] < LIP - 5).concat([[LIP, top]])), end = lawn[lawn.length - 1].l;
+		for (const o of lawn) { const k = Math.max(0, Math.min(1, 1 - (end - o.l) / 30)); o.nx *= 1 - k; o.ny += (1 - o.ny) * k; }
+		const body = `${path(up, () => 0)}L${LIP} 1L${f(-half)} 1Z`;
+		const seam = (d, col, o) => `<path d="${path(up.filter((q) => q.x > FOOT && q.x < LIP - 6), () => d)}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" opacity="${o}"/>`;
+		return grass(on, (o) => Math.min(1, 0.25 + o.l / 16))
+			+ '<linearGradient id="l-tg" x2="0" y2="1"><stop stop-color="#c98a4e" stop-opacity="0"/><stop offset=".9" stop-color="#c98a4e"/></linearGradient>'
+			+ `<clipPath id="l-tc"><path d="${body}"/></clipPath><path d="${body}" fill="#c98a4e"/><g clip-path="url(#l-tc)">`
+			+ seam(27, '#e0a468', 0.6) + seam(41, '#8a5530', 0.35)
+			+ `<path d="M${LIP - 11} -80Q${LIP - 15} -40 ${LIP - 10} -26T${LIP - 12} 1H${LIP}V-80Z" fill="#8a5530" opacity=".5"/>`
+			+ `<g fill="#a86c3c"><ellipse cx="${LIP - 34}" cy="-11" rx="5" ry="3.4"/><ellipse cx="${LIP - 24}" cy="-25" rx="3" ry="2.2"/></g><rect x="${FOOT}" y="-20" width="${LIP - FOOT}" height="22" fill="url(#l-tg)"/></g>`
+			+ grass(lawn, (o) => Math.min(1, 0.6 + (end - o.l) / 40), up)
+			+ `<path d="M${LIP} ${f(top + 10)}V0" stroke="#1d3a1c" stroke-width="3.2" stroke-linecap="round"/>`;
+	}
 	layout();
 	addEventListener('resize', layout);
 	const hill = (y, amp, f, ph, col) => {
@@ -310,18 +357,8 @@ window.LCLoader = (function () {
 		return `<path d="${d}L1000 300Z" fill="${col}"/>`;
 	};
 	$('l-hills').innerHTML = hill(120, 62, 0.012, 0.6, '#a9c7e8') + hill(185, 46, 0.0105, 2.4, '#8fd38c') + hill(245, 30, 0.017, 4.2, '#5fc05e');
-	$('l-grass').innerHTML = '<defs><pattern id="l-gp" width="52" height="34" patternUnits="userSpaceOnUse"><path d="M0 3H52V21Q45.500 30 39 22Q32.500 32 26 22Q19.500 29 13 21Q6.500 31 0 21Z" fill="#2f8f35"/>'
-		+ '<path d="M0 3H52V17Q45.500 26 39 18Q32.500 28 26 18Q19.500 25 13 17Q6.500 27 0 17Z" fill="#4fbf45"/><rect y="3" width="52" height="6" fill="#86e05a"/><rect width="52" height="3.500" fill="#1d3a1c"/></pattern></defs><rect width="100%" height="34" fill="url(#l-gp)"/>';
 	$('l-earth').innerHTML = '<defs><pattern id="l-ep" width="420" height="96" patternUnits="userSpaceOnUse"><path d="M0 44Q105 26 210 44T420 44" fill="none" stroke="#e0a468" stroke-width="3" opacity=".45"/>'
 		+ '<path d="M0 90Q105 104 210 90T420 90" fill="none" stroke="#6d3f20" stroke-width="3" opacity=".22"/></pattern></defs><rect width="100%" height="100%" fill="url(#l-ep)"/>';
-	// (the ramp: earth under a lip of grass, the same ink as everything)
-	const ry = (x) => -RISE * Math.pow(Math.max(0, Math.min(1, (x - FOOT) / (LIP - FOOT))), 2);
-	let top = '', turf = '';
-	for (let x = FOOT; x <= LIP; x += 6) top += `L${x - 168} ${(66 + ry(x)).toFixed(1)}`;
-	for (let x = LIP; x >= FOOT; x -= 6) turf += `L${x - 168} ${(66 + ry(x) + 11 * Math.min(1, (x - FOOT) / 30)).toFixed(1)}`;
-	top = 'M' + top.slice(1);
-	$('l-ramp').innerHTML = `<path d="${top}V70H4Z" fill="#b97a46"/><path d="M${LIP - 168 - 13} 70V30H${LIP - 168}V70Z" fill="#8a5530" opacity=".55"/><path d="${top}${turf}Z" fill="#5cc84c"/>`
-		+ `<path d="${top}V70" fill="none" stroke="#1d3a1c" stroke-width="3.500" stroke-linejoin="round"/>`;
 	for (const [y, k, t, at] of [[7, 0.9, 70, 0.22], [24, 0.6, 95, 0.62], [15, 1.15, 82, 0.86]]) {
 		const c = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
 		c.setAttribute('viewBox', '0 0 150 70');
@@ -404,14 +441,55 @@ window.LCLoader = (function () {
 		if (gone) return;
 		gone = true;
 		// (whatever goes wrong here: it never stays in front of the game)
-		try { jump(); } catch (e) { console.warn('loader', e); root.remove(); }
+		try { jump(); } catch (e) { console.warn('loader', e); fly = null; root.remove(); }
+	}
+	// Where the game's car is parked: the ground under it (page px) and how
+	// many px one unit of the game is (the game says so before ready()).
+	const UNIT = 1.5; // px of the car's picture per unit of the game
+	let spot = null, fly = null;
+	// The whole flight, a function of the time in s: x, y the ground contact of
+	// the car, a its tilt (degrees), k its size and the game's zoom (1 at the
+	// end), pan how far the view has gone, h the height over the ground.
+	function plan(x0) {
+		const W = root.clientWidth, H = root.clientHeight, S = parseFloat(getComputedStyle(root).getPropertyValue('--s'));
+		const to = spot || { x: W * 0.64, y: H * 0.68, unit: W / 800 };
+		const RUN = 0.5, AIR = 0.78, P0 = RUN - 0.26, T = RUN + 1.2, FAR = W + 200;
+		const ground = H * parseFloat(getComputedStyle(root).getPropertyValue('--g')) / 100;
+		const end = LIP - 34, k0 = UNIT * S / to.unit;
+		const soft = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+		const pan = (t) => -FAR * soft((t - P0) / (T - P0));
+		const ramp = (t) => {
+			const x = x0 + (end - x0) * Math.pow(t / RUN, 1.8), y0 = ry(x - 40), y1 = ry(x + 40);
+			return { x: W / 2 + x * S + pan(t), h: -(y0 + y1) / 2 * S, a: Math.atan2(y1 - y0, 80) * 57.3 - 3 * Math.sin(t / RUN * Math.PI) };
+		};
+		const l = ramp(RUN), v = (l.x - ramp(RUN - 0.004).x) / 0.004, D = T - RUN;
+		const vy = Math.min(470 * S, H * 0.75), g = 2 * (l.h + vy * AIR) / (AIR * AIR);
+		return { T, S, P0, ground, unit: to.unit, spot: to, land: RUN + AIR, t0: 0, at(t) {
+			t = Math.max(0, Math.min(T, t));
+			let q;
+			if (t <= RUN) q = ramp(t);
+			else {
+				// (on from the lip's own speed, to rest on the spot)
+				const s = t - RUN, u = s / D, u2 = u * u, u3 = u2 * u, f = Math.min(1, s / AIR);
+				q = { x: (2 * u3 - 3 * u2 + 1) * l.x + (u3 - 2 * u2 + u) * D * v + (3 * u2 - 2 * u3) * to.x,
+					h: s < AIR ? Math.max(0, l.h + vy * s - g * s * s / 2) : 0,
+					a: s < AIR ? l.a * (1 - soft(f * 1.15)) + 7 * Math.sin(Math.PI * f) * f : 0 };
+			}
+			const m = soft((t - RUN) / AIR);
+			q.k = k0 + (1 - k0) * soft((t - RUN) / D);
+			q.ground = ground + (to.y - ground) * m;
+			q.y = q.ground - q.h;
+			q.pan = pan(t);
+			q.px = to.x + FAR + q.pan; // (where the parking spot is on the screen)
+			return q;
+		} };
 	}
 	function jump() {
 		if (calm || !car.animate) {
 			root.style.transition = 'opacity .3s';
 			root.style.opacity = '0';
 			setTimeout(() => root.remove(), 350);
-			return;
+			return; // (no flight: the car simply stands there)
 		}
 		const m = new DOMMatrixReadOnly(getComputedStyle(car).transform);
 		const x0 = m.m41;
@@ -420,48 +498,29 @@ window.LCLoader = (function () {
 		root.classList.add('go');
 		fill.style.transition = 'transform .15s';
 		fill.style.transform = move(fillX(1));
-		// up to the lip faster and faster, then through the air
-		const RUN = 0.4, AIR = 0.62, T = RUN + AIR, N = 34;
-		const half = root.clientWidth / 2 / parseFloat(getComputedStyle(root).getPropertyValue('--s'));
-		const vx = Math.max(560, (half - LIP + 250) / AIR), end = LIP - 34;
-		const wheelAng = [], body = [], turn = [];
-		let spin = roll(x0);
+		fly = plan(x0);
+		const N = 80, T = fly.T, S = fly.S, spin0 = roll(x0);
+		const body = [], turn = [], wheels = [], world = [], far = root.clientWidth / 2;
 		for (let i = 0; i <= N; i++) {
-			const t = T * i / N;
-			let x, y, a, k = 1;
-			if (t <= RUN) {
-				const u = t / RUN;
-				x = x0 + (end - x0) * Math.pow(u, 2.2);
-				const y0 = ry(x - 40), y1 = ry(x + 40);
-				y = (y0 + y1) / 2;
-				a = Math.atan2(y1 - y0, 80) * 57.3 - 3 * Math.sin(u * Math.PI);
-			} else {
-				const s = t - RUN;
-				const ya = (ry(end - 40) + ry(end + 40)) / 2;
-				x = end + vx * s;
-				y = ya - 560 * s + 760 * s * s;
-				a = -21 + 34 * s * s * 1.6;
-				k = 1 + 0.45 * s / AIR; // (toward you)
-			}
-			body.push({ transform: `${move(x, y)} scale(${k.toFixed(3)})`, offset: i / N });
-			turn.push({ transform: `rotate(${a.toFixed(2)}deg)`, offset: i / N });
-			spin += 14 + 40 * i / N;
-			wheelAng.push({ transform: `rotate(${spin.toFixed(0)}deg)`, offset: i / N });
+			const q = fly.at(T * i / N), offset = i / N;
+			// (the car is part of the scene: the scene's own way taken off)
+			body.push({ transform: `${move((q.x - q.pan - far) / S, (q.y - fly.ground) / S)} scale(${(q.k * fly.unit / (UNIT * S)).toFixed(4)})`, offset });
+			turn.push({ transform: `rotate(${q.a.toFixed(2)}deg)`, offset });
+			wheels.push({ transform: `rotate(${(spin0 + 640 * Math.pow(i / N * T, 1.4)).toFixed(0)}deg)`, offset });
+			world.push({ transform: `translateX(${q.pan.toFixed(1)}px)`, offset });
 		}
 		const opt = { duration: T * 1000, fill: 'forwards' };
-		car.animate(body, opt);
-		tilt.animate(turn, opt);
-		for (const e of w) e.animate(wheelAng, opt);
+		const own = [car.animate(body, opt), tilt.animate(turn, opt), ...w.map((e) => e.animate(wheels, opt)), $('l-world').animate(world, opt)];
+		// (all by one clock, the one pose() reads)
+		fly.t0 = document.timeline.currentTime;
+		for (const a of own) a.startTime = fly.t0;
 		$('l-shadow').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' });
 		// what the wheels threw up stays behind
 		root.querySelectorAll('.l-puff').forEach((p, i) => p.animate([{ transform: `translate(${-44 + 8 * (i % 3)}px,-6px) scale(.4)`, opacity: 1 }, { opacity: 1, offset: 0.6 },
 			{ transform: `translate(${-110 - 26 * i}px,${-16 - 11 * (i % 4)}px) scale(1.7)`, opacity: 0 }], { duration: 360, delay: i * 18, easing: 'ease-out', fill: 'both' }));
-		// the scene is pulled away behind it, the dust as its edge
-		const wide = 'translateX(calc(-100% - 200px))';
-		// (the dust rolls in from outside first)
-		$('l-dust').animate([{ transform: 'translateX(130px)' }, { transform: 'none' }], { duration: 230, delay: RUN * 1000 - 170, easing: 'ease-out', fill: 'both' });
-		$('l-world').animate([{ transform: 'translateX(0)' }, { transform: wide }], { duration: 640, delay: RUN * 1000 - 70, easing: 'cubic-bezier(.6,.02,.55,1)', fill: 'forwards' });
-		setTimeout(() => { root.remove(); removeEventListener('resize', layout); }, T * 1000 + 80);
+		// (the dust rolls in from outside, before the view moves on)
+		$('l-dust').animate([{ transform: 'translateX(130px)' }, { transform: 'none' }], { duration: 260, delay: Math.max(0, fly.P0 * 1000 - 120), easing: 'ease-out', fill: 'both' });
+		setTimeout(() => { root.remove(); removeEventListener('resize', layout); }, T * 1000 + 60);
 	}
 
 	// The game's first frames are its slowest (every shader is new): it goes on
@@ -484,7 +543,16 @@ window.LCLoader = (function () {
 
 	return {
 		progress(p) { want = Math.max(want, Math.min(1, p)); if (want >= 1) arrive(); },
+		land(x, y, unit) { spot = { x, y, unit }; return calm || !car.animate ? 0 : 1; },
 		ready,
+		// for the game, each frame: "" not yet, "end" over, or the flight now
+		pose() {
+			if (!gone) return '';
+			const t = fly ? (document.timeline.currentTime - fly.t0) / 1000 : 9;
+			if (!fly || t >= fly.T) return 'end';
+			const q = fly.at(t);
+			return [q.x, q.ground, q.h, q.a, q.k, q.px, t - fly.land].map((n) => n.toFixed(3)).join(',');
+		},
 		fail(text) { const n = $('notice'); if (!n) return; n.textContent = text; n.style.display = 'block'; },
 	};
 })();
@@ -492,7 +560,7 @@ window.LCLoader = (function () {
 
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":9974820,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":9978876,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 (async function () {
 	const loader = window.LCLoader;
@@ -506,7 +574,7 @@ const GODOT_THREADS_ENABLED = false;
 	canvas.addEventListener('pointerdown', () => canvas.focus());
 
 	await window.CGBridge.init();
-	if (stats) stats.init(window.CGBridge.sdk(), '0.9.14'); // (tools/build.sh puts the version in)
+	if (stats) stats.init(window.CGBridge.sdk(), '0.9.15'); // (tools/build.sh puts the version in)
 	window.CGBridge.loadingStart();
 
 	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
